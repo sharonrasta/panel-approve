@@ -2,7 +2,7 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/r/tfY3AMR4ht1SKIkpkY6rFpNSqNixpR2ZxhuD45xQ='; style-src 'sha256-mDyjh14umhpcKVJbFqRf4bKhgVqrxc8EaGtaALqwumg='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-X35KQx+inHj9LyfLDFfVgUUyMuFgyPAHs5LjMPcgeMQ='; style-src 'sha256-96EI5Zz9RKsiO/CYLOv5LPhdrPX3S9u4s8wGj50j9Xw='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
@@ -25,6 +25,9 @@ p{margin:0}
 .cmds{margin:0;padding-inline-start:24px;display:grid;gap:6px}
 .cmds li::marker{color:var(--ink-2);font-weight:600}
 .cmd{margin:0;padding:8px 10px;border-radius:8px;background:#0f1115;color:#e9edf5;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;direction:ltr;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}
+.files{display:grid;gap:8px}
+.file{display:grid;gap:4px;border:1px solid var(--line);border-radius:10px;padding:8px}
+.file .cmd{max-height:34vh;font-size:13px}
 .ltr{direction:ltr;unicode-bidi:embed;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;overflow-wrap:anywhere}
 .row{display:flex;gap:10px;flex-wrap:wrap}
 .bar{position:sticky;bottom:0;display:grid;gap:6px;margin:0 -14px;padding:8px 14px 10px;background:var(--bg);border-top:1px solid var(--line)}
@@ -68,10 +71,38 @@ function cmdsOf(c) {
   return vs.length >= 2 && vs.length <= 10 && vs.every(Boolean) && vs.reduce((n, v) => n + v.reduce((m, x) => m + x.length + 1, 0), 0) <= 4000 ? vs : null;
 }
 /* The exact text the device signs (as its challenge, hashed) and the server checks: the station, the expiry, a number used once, and
-   the command. A list is one text, its commands a line each, in order */
-function textOf(sid, exp, nonce, c) {
+   the command. A list is one text, its commands a line each, in order. With files of the work folder (f: each one's path and the SHA-256
+   of its content, as this page computed it): the commands, how many files, and each file's path and hash */
+function textOf(sid, exp, nonce, c, f) {
+  if (f && f.length) return ['panel-act-v4', sid, String(exp), nonce].concat(c.split(','), ['files ' + f.length], f.map(x => btoa(x.p) + ' ' + x.h), ['']).join('\n');
   return c.indexOf(',') < 0 ? ['panel-act-v2', sid, String(exp), nonce, c, ''].join('\n') : ['panel-act-v3', sid, String(exp), nonce].concat(c.split(','), ['']).join('\n');
 }
+/* The files of the station's work folder a command names (from version 3 of this page): 1 to 10, each the path the command names it by
+   (a run of the characters a path is read with, with a "/" in it) and its content in base64, up to 64 KB, text only (UTF-8, with no NUL
+   byte), and up to 256 KB together. Each as its path, its bytes and its text; null for anything else, so nothing else is shown or signed */
+function filesOf(f) {
+  if (!Array.isArray(f) || !f.length || f.length > 10) return null;
+  const seen = new Set(), out = [];
+  let all = 0;
+  for (const x of f) {
+    if (!x || typeof x.p !== 'string' || x.p.length < 2 || x.p.length > 4000 || !/^[A-Za-z0-9._\/+@%~-]*\/[A-Za-z0-9._\/+@%~-]*$/.test(x.p) || seen.has(x.p)) return null;
+    if (typeof x.d !== 'string' || x.d.length % 4 || x.d.length > 87384 || !/^[A-Za-z0-9+\/]*={0,2}$/.test(x.d)) return null;
+    let s;
+    try { s = atob(x.d); } catch (e) { return null; }
+    if (btoa(s) !== x.d || s.length > 65536 || s.indexOf('\0') >= 0) return null;
+    const bytes = Uint8Array.from(s, ch => ch.charCodeAt(0));
+    let text;
+    try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch (e) { return null; }
+    seen.add(x.p);
+    all += bytes.length;
+    out.push({ p: x.p, bytes, text });
+  }
+  return all <= 262144 ? out : null;
+}
+/* The characters that cannot be seen, or that turn the direction of what follows them: each is shown as a mark where it stands
+   (⟦U+202E⟧), the same ones as the panel's, never a tab or a new line */
+const INV = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufe00-\ufe0d\ufeff\ufff9-\ufffb]|\udb40[\udc00-\udc7f\udd00-\uddef]/g;
+function markOf(t) { return String(t).replace(INV, ch => '\u27e6U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '\u27e7'); }
 /*</shared>*/
 const b64u = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0));
 const b64 = buf => btoa(String.fromCharCode.apply(null, new Uint8Array(buf)));
@@ -83,8 +114,9 @@ function seen() { try { const x = JSON.parse(localStorage.getItem(KEY) || '{}');
 function keep(f) { try { const s = seen(); f(s); localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
 
 const app = document.getElementById('app');
-/* The version of this page, told to the panel with "ready": 2 signs a list of commands and stays open for a session */
-const V = 2;
+/* The version of this page, told to the panel with "ready": 2 signs a list of commands and stays open for a session; 3 shows the files of
+   the work folder a command names, and signs them */
+const V = 3;
 /* from and origin: the panel's window, fixed by its first request. cur: a request is on the screen. mode: what it is. until: when the
    approval on the screen expires. asked: its number used once, which every answer about it names, so the panel never takes it for
    another approval. idle: since when nothing was asked */
@@ -147,12 +179,16 @@ function askAdd(m) {
       return '';
     })]);
 }
-/* An approval of one command, or of a list of them: the page shows the commands from the same field it has the device sign */
+/* A size as the panel writes it */
+const sizeOf = n => n < 1024 ? (n === 1 ? 'בית אחד' : n + ' בתים') : Math.round(n / 1024) + ' KB';
+/* An approval of one command, or of a list of them: the page shows the commands from the same field it has the device sign. With files of
+   the work folder: each one's path, size and content, from the same bytes it hashes itself for the text the device signs */
 function askSign(m) {
   asked = typeof m.nonce === 'string' ? m.nonce.slice(0, 40) : '';
   const sid = typeof m.sid === 'string' && /^st_[A-Za-z0-9_-]{1,37}$/.test(m.sid) ? m.sid : '', exp = Number.isInteger(m.exp) ? m.exp : 0;
   const nonce = typeof m.nonce === 'string' && /^[A-Za-z0-9_-]{22}$/.test(m.nonce) ? m.nonce : '', cmds = cmdsOf(m.c), ids = idsOf(m.ids), now = Math.floor(Date.now() / 1000);
-  if (!sid || !nonce || !cmds || !ids.length || exp <= now || exp > now + 420) return refuse('הבקשה מהפאנל לא תקינה, או שהיא כבר לא בתוקף.');
+  const files = m.f == null ? [] : filesOf(m.f);
+  if (!sid || !nonce || !cmds || !files || !ids.length || exp <= now || exp > now + 420) return refuse('הבקשה מהפאנל לא תקינה, או שהיא כבר לא בתוקף.');
   const many = cmds.length > 1, lines = cmds.map(lineOf), argv = cmds[0], at = new Date(exp * 1000).toLocaleTimeString('he-IL');
   until = exp;
   /* A station this browser approved for before (met), with the name the user gave it then, if any. A station it never saw is said so */
@@ -161,18 +197,29 @@ function askSign(m) {
   if (many) lines.forEach(l => { const li = el('li'); li.append(el('pre', 'cmd', l)); cmd.append(li); });
   if (!met) { nameIn.type = 'text'; nameIn.maxLength = 40; nameIn.placeholder = 'שם לשרת (לא חובה)'; nameIn.setAttribute('aria-label', 'שם לשרת, לא חובה'); }
   const size = many ? lines.length + ' פקודות, ' + lines.reduce((n, l) => n + l.length, 0) + ' תווים.' : (argv.length === 1 ? 'מילה אחת' : argv.length + ' מילים') + ', ' + line.length + ' תווים.';
+  /* Each file the command names: its path, its size, and its content in a box of its own, with what cannot be seen marked */
+  let box = null;
+  if (files.length) {
+    box = el('div', 'files');
+    box.append(el('p', 'lbl', files.length === 1 ? 'הקובץ מתיקיית העבודה של העובד שהפקודה מזכירה: הוא ירוץ כמו שהוא כאן, כעותק שרק root מגיע אליו.'
+      : 'הקבצים מתיקיית העבודה של העובד שהפקודה מזכירה: הם ירוצו כמו שהם כאן, כעותקים שרק root מגיע אליהם.'));
+    for (const x of files) { const d = el('div', 'file'); d.append(facts(el('span', 'ltr', x.p), el('span', 'lbl', sizeOf(x.bytes.length))), el('pre', 'cmd', markOf(x.text))); box.append(d); }
+    /* A small window is made larger once, so the files can be read */
+    try { if (window.outerHeight < 600 || window.outerWidth < 720) window.resizeTo(Math.max(window.outerWidth, 760), Math.max(window.outerHeight, 640)); } catch (e) {}
+  }
   show(many ? 'אישור ' + lines.length + ' פקודות כ-root' : 'אישור פקודה כ-root', [
-    met ? null : el('p', 'warn', 'זו הפעם הראשונה שהדפדפן הזה מתבקש לאשר פקודה לתחנה הזאת. תחנה שאתה לא מכיר: בטל. אפשר לתת לה שם, כדי שתזהה אותה בפעם הבאה.'), askerWarn(), cmd,
+    met ? null : el('p', 'warn', 'זו הפעם הראשונה שהדפדפן הזה מתבקש לאשר פקודה לתחנה הזאת. תחנה שאתה לא מכיר: בטל. אפשר לתת לה שם, כדי שתזהה אותה בפעם הבאה.'), askerWarn(), cmd, box,
     facts(fact('לאיזה שרת', ...(known ? [el('span', '', known), el('span', 'ltr note', sid)] : [el('span', 'ltr', sid)])),
       fact('האישור', el('span', '', many ? 'לפקודות האלה בלבד, כל אחת פעם אחת. הראשונה מתחילה עד ' + at + ', וכל פקודה אחריה מתחילה מיד כשהקודמת הצליחה.'
         : 'לפקודה הזאת בלבד, פעם אחת, עד ' + at + '.')), asker()),
     met ? null : nameIn,
     el('p', 'note', (many ? 'אלה הפקודות שירוצו בשרת כ-root אם תאשר, לפי הסדר, ונעצרות בראשונה שנכשלת. קרא את כולן: המכשיר חותם על מה שכתוב כאן, ולא על מה שמוצג בפאנל.'
-      : 'זו הפקודה שתרוץ בשרת כ-root אם תאשר. קרא את כולה: המכשיר חותם על מה שכתוב כאן, ולא על מה שמוצג בפאנל.') + ' ' + size),
+      : 'זו הפקודה שתרוץ בשרת כ-root אם תאשר. קרא את כולה: המכשיר חותם על מה שכתוב כאן, ולא על מה שמוצג בפאנל.') + (files.length ? ' ' + (files.length === 1 ? 'גם על התוכן של הקובץ.' : 'גם על התוכן של הקבצים.') : '') + ' ' + size),
     buttons('אשר במכשיר הזה', async () => {
       const name = known || clean(nameIn.value);
       if (Math.floor(Date.now() / 1000) >= exp) return 'האישור כבר לא בתוקף. בטל, ולחץ "אשר" שוב בפאנל.';
-      const ch = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(textOf(sid, exp, nonce, m.c)));
+      const hs = await Promise.all(files.map(async x => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', x.bytes)), v => v.toString(16).padStart(2, '0')).join('')));
+      const ch = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(textOf(sid, exp, nonce, m.c, files.map((x, i) => ({ p: x.p, h: hs[i] })))));
       const a = await navigator.credentials.get({ publicKey: { challenge: ch, rpId: location.hostname, allowCredentials: ids.map(i => ({ type: 'public-key', id: b64u(i) })), userVerification: 'required', timeout: 120000 } });
       keep(s => { s.panels[origin] = 1; s.stations[sid] = name; });
       answer({ ok: true, ad: b64(a.response.authenticatorData), cd: b64(a.response.clientDataJSON), ps: b64(a.response.signature) });
